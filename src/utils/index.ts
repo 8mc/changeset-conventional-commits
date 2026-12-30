@@ -1,5 +1,6 @@
 import type { Changeset } from '@changesets/types';
 import { execSync } from 'child_process';
+import path from 'node:path';
 import type { ManyPkgPackage } from '../types/index.js';
 
 interface Commit {
@@ -88,7 +89,8 @@ export const associateCommitsToConventionalCommitMessages = (commits: Commit[]):
 };
 
 export const getFilesChangedSince = (opts: { from: string; to: string }) => {
-  return execSync(`git diff --name-only ${opts.from}~1...${opts.to}`).toString().trim().split('\n');
+  // -z emits NUL-delimited paths without Git's C-style quoting (core.quotePath).
+  return execSync(`git diff --name-only -z ${opts.from}~1...${opts.to}`).toString().split('\0').filter(Boolean);
 };
 
 export const getRepoRoot = () => {
@@ -100,6 +102,7 @@ export const conventionalMessagesWithCommitsToChangesets = (
   options: { ignoredFiles?: (string | RegExp)[]; packages: ManyPkgPackage[] },
 ) => {
   const { ignoredFiles = [], packages } = options;
+  const repoRoot = getRepoRoot();
   return conventionalMessagesToCommits
     .map((entry) => {
       const filesChanged = getFilesChangedSince({
@@ -109,7 +112,12 @@ export const conventionalMessagesWithCommitsToChangesets = (
         return ignoredFiles.every((ignoredPattern) => !file.match(ignoredPattern));
       });
       const packagesChanged = packages.filter((pkg) => {
-        return filesChanged.some((file) => file.match(pkg.dir.replace(`${getRepoRoot()}/`, '')));
+        const relativeDir = path.relative(repoRoot, pkg.dir).split(path.sep).join('/');
+        if (!relativeDir) return false;
+        return filesChanged.some((file) => {
+          const normalizedFile = file.split(path.sep).join('/');
+          return normalizedFile === relativeDir || normalizedFile.startsWith(`${relativeDir}/`);
+        });
       });
       if (packagesChanged.length === 0) return null;
       return {
